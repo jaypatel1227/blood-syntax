@@ -1,0 +1,123 @@
+/// Build a platform-independent, declarative VSIX with the same assets as
+/// the unpacked extension. Only the named files below enter the archive.
+namespace vscode;
+
+priv const VSIX_CONTENT_TYPES: str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="json" ContentType="application/json"/>
+  <Default Extension="vsixmanifest" ContentType="text/xml"/>
+  <Default Extension="md" ContentType="text/markdown"/>
+  <Default Extension="txt" ContentType="text/plain"/>
+</Types>
+"#
+
+priv fn vsix_escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+}
+
+/// Take release metadata from package.json so the editor and installer agree.
+priv fn vsix_manifest(pkg: str) -> str fails { std.json.Bad } {
+    let p = std.json.Cursor.new(pkg)
+    let id = vsix_escape(p.field("name")?.as_str()?)
+    let version = vsix_escape(p.field("version")?.as_str()?)
+    let publisher = vsix_escape(p.field("publisher")?.as_str()?)
+    let display = vsix_escape(p.field("displayName")?.as_str()?)
+    let description = vsix_escape(p.field("description")?.as_str()?)
+    let engine = vsix_escape(p.field("engines")?.field("vscode")?.as_str()?)
+    let repo = vsix_escape(p.field("repository")?.field("url")?.as_str()?)
+    let tags = vsix_escape(std.text.join(p.field("keywords")?.decode<Vec<str>>()?, ","))
+    let categories = vsix_escape(std.text.join(p.field("categories")?.decode<Vec<str>>()?, ","))
+    """
+    <?xml version="1.0" encoding="utf-8"?>
+    <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+      <Metadata>
+        <Identity Language="en-US" Id="$id" Version="$version" Publisher="$publisher"/>
+        <DisplayName>$display</DisplayName>
+        <Description xml:space="preserve">$description</Description>
+        <Tags>$tags</Tags>
+        <Categories>$categories</Categories>
+        <GalleryFlags>Public</GalleryFlags>
+        <Properties>
+          <Property Id="Microsoft.VisualStudio.Code.Engine" Value="$engine"/>
+          <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="ui,workspace,web"/>
+          <Property Id="Microsoft.VisualStudio.Code.ExecutesCode" Value="false"/>
+          <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="$repo"/>
+        </Properties>
+        <License>extension/LICENSE.txt</License>
+      </Metadata>
+      <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>
+      <Dependencies/>
+      <Assets>
+        <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+        <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
+        <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true"/>
+      </Assets>
+    </PackageManifest>
+    """
+}
+
+priv fn vscode_asset(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !(std.sys.Fs.stat(path)?.kind is .File) { fail std.sys.io(.Invalid, path) }
+    let text = std.sys.Fs.read_text(path)?
+    if text.is_empty() { fail std.sys.io(.Invalid, path) }
+    text
+}
+
+priv fn vscode_contributions(pkg: str) -> bool fails { std.json.Bad } {
+    let contributions = std.json.Cursor.new(pkg).field("contributes")?
+    let language = contributions.field("languages")?.index(0)?
+    let grammar = contributions.field("grammars")?.index(0)?
+    language.field("id")?.as_str()? == "blood"
+        && language.field("extensions")?.index(0)?.as_str()? == ".blood"
+        && language.field("configuration")?.as_str()? == "./language-configuration.json"
+        && grammar.field("language")?.as_str()? == "blood"
+        && grammar.field("scopeName")?.as_str()? == "source.blood"
+        && grammar.field("path")?.as_str()? == "./blood.tmLanguage.json"
+}
+
+priv fn run_vscode(root: str, out: str, refresh: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let dir = std.path.join(root, "extension")
+    let path = "$dir/blood.tmLanguage.json"
+    let error: str = try {
+        let grammar = textmate_grammar()?
+        if !refresh && vscode_asset(path)? != grammar {
+            std.sys.Stdio.eprintln("vscode: stale $path, regenerate with blood run -- --refresh")
+            return 1
+        }
+        let pkg = vscode_asset("$dir/package.json")?
+        let config = vscode_asset("$dir/language-configuration.json")?
+        let readme = vscode_asset("$root/README.md")?
+        let license = vscode_asset("$root/LICENSE")?
+        let _ = std.json.Value.parse(pkg)?
+        if !vscode_contributions(pkg)? || !std.json.Value.parse(config)?.is_object() {
+            std.sys.Stdio.eprintln("vscode: check language configuration and grammar paths in $dir")
+            return 1
+        }
+        let manifest = vsix_manifest(pkg)?
+        let wire = try {
+            let archive = zip.Archive.new()
+            archive.put("[Content_Types].xml", VSIX_CONTENT_TYPES, .Deflated)?
+            archive.put("extension.vsixmanifest", manifest, .Deflated)?
+            archive.put("extension/package.json", pkg, .Deflated)?
+            archive.put("extension/language-configuration.json", config, .Deflated)?
+            archive.put("extension/blood.tmLanguage.json", grammar, .Deflated)?
+            archive.put("extension/README.md", readme, .Deflated)?
+            archive.put("extension/LICENSE.txt", license, .Deflated)?
+            zip.Archive.to_bytes(archive)
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("vscode: cannot package $out: $e")
+                return 1
+            }
+        }
+        if refresh { std.sys.Fs.write_atomic(path, grammar)? }
+        std.sys.Fs.write_atomic(out, wire.view_of())?
+        return 0
+    } catch {
+        std.sys.IoError { kind, path: file } => "$file: $kind",
+        std.Malformed { .. } => "invalid UTF-8 under $dir",
+        std.json.Bad { .. } => "invalid extension metadata or grammar under $dir",
+    }
+    std.sys.Stdio.eprintln("vscode: $error")
+    1
+}

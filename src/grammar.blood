@@ -1,0 +1,144 @@
+/// Author the TextMate grammar here. Keep the checked-in JSON for editors that
+/// load it directly and for the compiler's token and scalar drift checks.
+namespace vscode;
+
+priv fn tm_text(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+priv fn tm_patterns(names: [str]) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for name in names {
+        let rule = std.json.object()
+        rule.push("include", tm_text(if name == "$$self" { "$$self" } else { "#$name" }))
+        items.push(rule.finish())
+    }
+    .List { items }
+}
+
+priv fn tm_group(names: [str]) -> std.json.Value {
+    let rule = std.json.object()
+    rule.push("patterns", tm_patterns(names))
+    rule.finish()
+}
+
+priv fn tm_captures(scopes: [str]) -> std.json.Value {
+    let captures = std.json.object()
+    for i in 0..scopes.len {
+        if scopes[i].is_empty() { continue }
+        let cap = std.json.object()
+        cap.push("name", tm_text("${scopes[i]}.blood"))
+        captures.push("$i", cap.finish())
+    }
+    captures.finish()
+}
+
+priv fn tm_match(pattern: str, scope: str) -> std.json.Value {
+    let rule = std.json.object()
+    rule.push("match", tm_text(pattern))
+    rule.push("name", tm_text("$scope.blood"))
+    rule.finish()
+}
+
+priv fn tm_region(begin: str, end: str, scope: str, nested: [str], opens: [str], closes: [str]) -> std.json.Value {
+    let rule = std.json.object()
+    rule.push("begin", tm_text(begin))
+    if opens.len > 0 { rule.push("beginCaptures", tm_captures(opens)) }
+    rule.push("end", tm_text(end))
+    if closes.len > 0 { rule.push("endCaptures", tm_captures(closes)) }
+    if !scope.is_empty() { rule.push("name", tm_text("$scope.blood")) }
+    if nested.len > 0 { rule.push("patterns", tm_patterns(nested)) }
+    rule.finish()
+}
+
+/// A range like 1..=3 must leave the dots for the operator rule.
+priv fn tm_number() -> str {
+    let int_suffix = r"(?:[ui](?:8|16|32|64))?"
+    let digits = r"[0-9](?:[0-9_]*[0-9])?"
+    let decimal = "$digits(?:\\.$digits)?(?:[eE][+-]?$digits)?"
+    let forms: Vec<str> = [
+        "0[xX][0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?$int_suffix",
+        "0[oO][0-7](?:[0-7_]*[0-7])?$int_suffix",
+        "0[bB][01](?:[01_]*[01])?$int_suffix",
+        "${decimal}_?(?:f32|f64)",
+        decimal,
+        "$digits$int_suffix",
+    ]
+    "\\b(?:${std.text.join(forms, "|")})\\b"
+}
+
+priv fn tm_strings(mut repo: std.json.ObjectBuilder) {
+    let escape = r#"\\(?:["'\\nrt0]|x[0-9a-fA-F]{2}|u\{\+?[0-9a-fA-F]+\})"#
+    repo.push("string-escape", tm_match(escape, "constant.character.escape"))
+    repo.push("string-dollar", tm_match(r"\$\$", "constant.character.escape"))
+    repo.push("char", tm_match("'(?:$escape|[^\\\\'\\n\\r])'", "constant.character"))
+    let parts: Vec<str> = ["string-escape", "string-dollar", "interpolation-expression", "interpolation-name"]
+    // Raw strings may span lines. Only the opening hash count terminates them.
+    repo.push("raw-string", tm_region(r#"\b(r)(#*)""#, r#""\2"#, "string.quoted.double.raw",
+        [], ["", "storage.type.string"], []))
+    repo.push("block-string", tm_region(r#"(?<![A-Za-z0-9_])"""(?=[ \t]*$)"#, r#"^[ \t]*"""(?!")"#,
+        "string.quoted.triple", parts, [], []))
+    repo.push("bytes-or-c-string", tm_region(r#"\b([bc])"(?!"")"#, "\"|$", "string.quoted.double",
+        ["string-escape"], ["", "storage.type.string"], []))
+    repo.push("string", tm_region("\"", "\"|$", "string.quoted.double", parts, [], []))
+    // Balance nested braces before returning to the enclosing string.
+    repo.push("brace-group", tm_region(r"\{", r"\}", "", ["brace-group", "$$self"], [], []))
+    repo.push("interpolation-expression", tm_region(r"\$\{", r"\}", "meta.embedded.line",
+        ["brace-group", "$$self"], ["punctuation.section.embedded.begin"], ["punctuation.section.embedded.end"]))
+    repo.push("interpolation-name", tm_match(r"\$[A-Za-z_][A-Za-z0-9_]*", "variable.interpolation"))
+    repo.push("splice", tm_match(r"\$\([A-Za-z_][A-Za-z0-9_]*\)", "variable.interpolation"))
+}
+
+priv fn tm_keywords(mut repo: std.json.ObjectBuilder) {
+    repo.push("storage-type", tm_match(r"\b(fn|struct|enum|trait|impl|service|layer|bundle|type|test|prop|namespace)\b", "storage.type"))
+    repo.push("storage-modifier", tm_match(r"\b(pub|priv|mut|move|view|linear|shareable|extern|default|dyn)\b", "storage.modifier"))
+    // In condition heads, the next brace starts the body. Only nested
+    // parentheses and brackets re-enable contextual fork, race, all and scope.
+    repo.push("condition-head", tm_region(r"(?<![.#$])\b(?:(if|while|match|for)|(requires|ensures))\b",
+        r"(?=[{};)\]]|=>|(?<![=!<>+\-*/%&|^.])=(?![=>]))", "",
+        ["common-leading", "paren-group", "bracket-group", "keyword-control", "common-trailing"],
+        ["", "keyword.control", "keyword.other"], []))
+    let nested: Vec<str> = ["paren-group", "bracket-group", "$$self"]
+    repo.push("paren-group", tm_region(r"\(", r"\)", "", nested, [], []))
+    repo.push("bracket-group", tm_region(r"\[", r"\]", "", nested, [], []))
+    repo.push("keyword-control", tm_match(r"\b(if|else|match|loop|while|for|in|continue|return|break|try|catch|defer|errdefer|provide)\b", "keyword.control"))
+    repo.push("keyword-concurrency", tm_match(r"(?<![.#$])\b(?:(scope)(?=\s*(?:\{|\(\s*max_concurrency\s*=))|(with_timeout)(?=\s*\()|(fork|all|race_ok|race)(?=\s*\{))", "keyword.control"))
+    repo.push("keyword-other", tm_match(r"\b(let|const|requires|ensures|needs|fails|where|from|is|assert|fail|quote)\b", "keyword.other"))
+    repo.push("constant-language", tm_match(r"\b(true|false)\b", "constant.language"))
+    repo.push("self", tm_match(r"\b(self|Self)\b", "variable.language"))
+}
+
+priv fn textmate_grammar() -> str fails { std.json.Bad } {
+    let repo = std.json.object()
+    repo.push("common-leading", tm_group([
+        "shebang", "doc-comment", "line-comment", "attribute", "raw-string", "block-string",
+        "bytes-or-c-string", "string", "char", "raw-identifier", "interpolation-expression",
+        "splice", "interpolation-name", "storage-type", "storage-modifier",
+    ]))
+    repo.push("common-trailing", tm_group([
+        "keyword-other", "constant-language", "self", "number", "scalar-type", "function-call",
+        "variant-member", "type-name", "operator",
+    ]))
+    repo.push("shebang", tm_match(r"\A#!.*", "comment.line.number-sign"))
+    repo.push("doc-comment", tm_match("///.*", "comment.line.documentation"))
+    repo.push("line-comment", tm_match("//.*", "comment.line.double-slash"))
+    repo.push("attribute", tm_region(r"(@#?)([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)",
+        r"(?!\()", "", ["attribute-arguments"], ["", "punctuation.definition.annotation", "entity.name.attribute"], []))
+    repo.push("attribute-arguments", tm_region(r"\(", r"\)", "meta.annotation.arguments",
+        ["paren-group", "$$self"], [], []))
+    tm_strings(mut repo)
+    repo.push("raw-identifier", tm_match(r"\br#[A-Za-z_][A-Za-z0-9_]*", "variable.other"))
+    tm_keywords(mut repo)
+    repo.push("number", tm_match(tm_number(), "constant.numeric"))
+    repo.push("scalar-type", tm_match(r"(?<!\.)\b(bool|str|u8|u16|u32|u64|i8|i16|i32|i64|f16|f32|f64)\b|\b(simd|buf)(?=\s*<)", "support.type.primitive"))
+    repo.push("function-call", tm_match(r"\b[a-z_][A-Za-z0-9_]*(?=\s*(?:<[^<>(){};]+>\s*)?\()", "entity.name.function"))
+    repo.push("variant-member", tm_match(r"(?<![a-z0-9_])\.[A-Z][A-Za-z0-9_]*", "variable.other.enummember"))
+    repo.push("type-name", tm_match(r"\b[A-Z][A-Za-z0-9_]*\b", "entity.name.type"))
+    repo.push("operator", tm_match(r"->|=>|==|!=|<=|>=|<<=|>>=|<<|>>|&&|\|\||\?\?|\.\.=|\.\.\.|\.\.|[+\-*/%&|^]=|[+\-*/%&|^!~=<>.?]", "keyword.operator"))
+    let grammar = std.json.object()
+    grammar.push("$$schema", tm_text("https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json"))
+    grammar.push("name", tm_text("Blood"))
+    grammar.push("scopeName", tm_text("source.blood"))
+    grammar.push("patterns", tm_patterns(["common-leading", "condition-head", "keyword-control", "keyword-concurrency", "common-trailing"]))
+    grammar.push("repository", repo.finish())
+    let pretty = std.json.format_pretty(grammar.finish().encode())?
+    "$pretty\n"
+}

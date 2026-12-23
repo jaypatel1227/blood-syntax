@@ -1,0 +1,16 @@
+namespace vscode;
+
+@derive(cli.Command)
+priv struct Options {
+    @cli.Command(help: "Regenerate the TextMate grammar before packaging")
+    priv refresh: bool,
+    @cli.Command(help: "Destination VSIX file", default: "blood.vsix", value_name: "PATH")
+    priv out: str,
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let opts = cli.parse<Options>(std.os.args()) catch { e => return cli.report(e) }
+        run_vscode(".", opts.out, opts.refresh)
+    }
+}

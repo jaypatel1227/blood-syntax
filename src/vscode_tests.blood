@@ -1,0 +1,62 @@
+namespace vscode;
+
+test "VS Code grammar shares interpolation and keeps raw strings literal" {
+    let grammar = std.json.Value.parse(textmate_grammar()?)?
+    assert grammar.get("scopeName")?.as_str() == .Some("source.blood")
+    let repo = grammar.get("repository")?
+    let parts = repo.get("string")?.get("patterns")?
+    assert parts == repo.get("block-string")?.get("patterns")?
+    assert parts.at(2)?.get("include")?.as_str() == .Some("#interpolation-expression")
+    assert repo.get("raw-string")?.get_view("patterns") is .None
+    assert repo.get("number")?.get("match")?.as_str() == .Some(tm_number())
+}
+
+test "VS Code package agrees with the standalone grammar and round-trips deterministically" {
+    let assets: Vec<str> = ["extension/package.json", "extension/language-configuration.json", "README.md", "LICENSE", "extension/blood.tmLanguage.json"]
+    let source: Vec<str> = []
+    provide { std.sys.SystemFs } {
+        let dir = "."
+        for root in [".", "..", "../.."] {
+            if std.sys.Fs.exists("$root/extension/package.json")? {
+                dir = root.clone()
+                break
+            }
+        }
+        for name in assets { source.push(vscode_asset("$dir/$name")?) }
+    }
+    assert source[4] == textmate_grammar()?
+    assert vscode_contributions(source[0])?
+    assert !vscode_contributions(source[0].replace("source.blood", "source.other"))?
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let dir = "/repo"
+        std.sys.Fs.make_dir_all("$dir/extension")?
+        for i in 0..assets.len() { std.sys.write_text("$dir/${assets[i]}", source[i])? }
+        let path = "/blood.vsix"
+        assert run_vscode("/repo", path, false) == 0
+        let wire = std.sys.Fs.read(path)?
+        let archive = zip.Archive.from_bytes(wire.view_of())?
+        assert archive.entries().len == 7
+        let opts = zip.Options.default()
+        let manifest = std.text.from_utf8(archive.bytes("extension.vsixmanifest", opts)?)?
+        let version = std.json.Cursor.new(source[0]).field("version")?.as_str()?
+        assert manifest.contains("Version=\"$version\" Publisher=\"jaypatel1227\"")
+        assert manifest.contains("Microsoft.VisualStudio.Code.Manifest")
+        assert archive.bytes("[Content_Types].xml", opts)?.len() > 0
+        for i in 0..assets.len() {
+            let file = assets[i].replace("extension/", "").replace("LICENSE", "LICENSE.txt")
+            assert std.text.from_utf8(archive.bytes("extension/$file", opts)?)? == source[i]
+        }
+        std.sys.write_text("$dir/extension/blood.tmLanguage.json", "{}")?
+        assert run_vscode("/repo", path, false) == 1
+        assert std.sys.Fs.read(path)? == wire
+        assert run_vscode("/repo", path, true) == 0
+        assert std.sys.Fs.read_text("$dir/extension/blood.tmLanguage.json")? == source[4]
+        assert std.sys.Fs.read(path)? == wire
+    }
+}
+
+test "VS Code packaging flags and XML escaping" {
+    let opts = cli.parse<Options>([])?
+    assert opts.out == "blood.vsix" && !opts.refresh
+    assert vsix_escape("A&B <\"test\">") == "A&amp;B &lt;&quot;test&quot;&gt;"
+}
