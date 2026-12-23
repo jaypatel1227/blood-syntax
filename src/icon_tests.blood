@@ -1,0 +1,12 @@
+namespace vscode;
+
+test "icon grids use the palette and fill a square" {
+    for row in MARK {
+        assert row.len() == 32
+        for i in 0..row.len() { assert row.byte(i) == '.' || ink(row.byte(i)) != 0 }
+    }
+    for row in SMALL_MARK {
+        assert row.len() == 16
+        for i in 0..row.len() { assert row.byte(i) == '.' || ink(row.byte(i)) != 0 }
+    }
+}

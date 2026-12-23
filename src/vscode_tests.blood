@@ -23,6 +23,7 @@ test "VS Code package agrees with the standalone grammar and round-trips determi
             }
         }
         for name in assets { source.push(vscode_asset("$dir/$name")?) }
+        assert std.sys.Fs.read("$dir/extension/icon.png")? == icon_png(256)?
     }
     assert source[4] == textmate_grammar()?
     assert vscode_contributions(source[0])?
@@ -32,15 +33,24 @@ test "VS Code package agrees with the standalone grammar and round-trips determi
         std.sys.Fs.make_dir_all("$dir/extension")?
         for i in 0..assets.len() { std.sys.write_text("$dir/${assets[i]}", source[i])? }
         let path = "/blood.vsix"
+        std.sys.Fs.write("$dir/extension/icon.png", icon_png(256)?)?
         assert run_vscode("/repo", path, false) == 0
         let wire = std.sys.Fs.read(path)?
         let archive = zip.Archive.from_bytes(wire.view_of())?
-        assert archive.entries().len == 7
+        assert archive.entries().len == 8
         let opts = zip.Options.default()
         let manifest = std.text.from_utf8(archive.bytes("extension.vsixmanifest", opts)?)?
-        let version = std.json.Cursor.new(source[0]).field("version")?.as_str()?
+        let pkg = std.json.Cursor.new(source[0])
+        let version = pkg.field("version")?.as_str()?
+        assert pkg.field("name")?.as_str()? == "blood-syntax"
+        assert manifest.contains("Id=\"blood-syntax\"")
+        let display = pkg.field("displayName")?.as_str()?
+        assert manifest.contains("<DisplayName>$display</DisplayName>")
         assert manifest.contains("Version=\"$version\" Publisher=\"jaypatel1227\"")
         assert manifest.contains("Microsoft.VisualStudio.Code.Manifest")
+        assert manifest.contains("<Icon>extension/icon.png</Icon>")
+        assert manifest.contains("Microsoft.VisualStudio.Services.Icons.Default")
+        assert archive.bytes("extension/icon.png", opts)? == icon_png(256)?
         assert archive.bytes("[Content_Types].xml", opts)?.len() > 0
         for i in 0..assets.len() {
             let file = assets[i].replace("extension/", "").replace("LICENSE", "LICENSE.txt")
@@ -50,6 +60,8 @@ test "VS Code package agrees with the standalone grammar and round-trips determi
         assert run_vscode("/repo", path, false) == 1
         assert std.sys.Fs.read(path)? == wire
         assert run_vscode("/repo", path, true) == 0
+        assert std.sys.Fs.read("/repo/favicon-16.png")? == icon_png(16)?
+        assert std.sys.Fs.read("/repo/favicon-32.png")? == icon_png(32)?
         assert std.sys.Fs.read_text("$dir/extension/blood.tmLanguage.json")? == source[4]
         assert std.sys.Fs.read(path)? == wire
     }

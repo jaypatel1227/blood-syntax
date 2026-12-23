@@ -5,6 +5,7 @@ namespace vscode;
 priv const VSIX_CONTENT_TYPES: str = r#"<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="json" ContentType="application/json"/>
+  <Default Extension="png" ContentType="image/png"/>
   <Default Extension="vsixmanifest" ContentType="text/xml"/>
   <Default Extension="md" ContentType="text/markdown"/>
   <Default Extension="txt" ContentType="text/plain"/>
@@ -44,11 +45,13 @@ priv fn vsix_manifest(pkg: str) -> str fails { std.json.Bad } {
           <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="$repo"/>
         </Properties>
         <License>extension/LICENSE.txt</License>
+        <Icon>extension/icon.png</Icon>
       </Metadata>
       <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>
       <Dependencies/>
       <Assets>
         <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+        <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/icon.png" Addressable="true"/>
         <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
         <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true"/>
       </Assets>
@@ -64,7 +67,9 @@ priv fn vscode_asset(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoEr
 }
 
 priv fn vscode_contributions(pkg: str) -> bool fails { std.json.Bad } {
-    let contributions = std.json.Cursor.new(pkg).field("contributes")?
+    let p = std.json.Cursor.new(pkg)
+    if p.field("icon")?.as_str()? != "icon.png" { return false }
+    let contributions = p.field("contributes")?
     let language = contributions.field("languages")?.index(0)?
     let grammar = contributions.field("grammars")?.index(0)?
     language.field("id")?.as_str()? == "blood"
@@ -80,8 +85,14 @@ priv fn run_vscode(root: str, out: str, refresh: bool) -> u8 needs { std.sys.Fs,
     let path = "$dir/blood.tmLanguage.json"
     let error: str = try {
         let grammar = textmate_grammar()?
-        if !refresh && vscode_asset(path)? != grammar {
-            std.sys.Stdio.eprintln("vscode: stale $path, regenerate with blood run -- --refresh")
+        let icon = icon_png(256) catch {
+            e => {
+                std.sys.Stdio.eprintln("vscode: could not render icon: $e")
+                return 1
+            }
+        }
+        if !refresh && (vscode_asset(path)? != grammar || std.sys.Fs.read("$dir/icon.png")? != icon) {
+            std.sys.Stdio.eprintln("vscode: stale grammar or icon, regenerate with blood run -- --refresh")
             return 1
         }
         let pkg = vscode_asset("$dir/package.json")?
@@ -99,6 +110,7 @@ priv fn run_vscode(root: str, out: str, refresh: bool) -> u8 needs { std.sys.Fs,
             archive.put("[Content_Types].xml", VSIX_CONTENT_TYPES, .Deflated)?
             archive.put("extension.vsixmanifest", manifest, .Deflated)?
             archive.put("extension/package.json", pkg, .Deflated)?
+            archive.put("extension/icon.png", icon.view_of(), .Stored)?
             archive.put("extension/language-configuration.json", config, .Deflated)?
             archive.put("extension/blood.tmLanguage.json", grammar, .Deflated)?
             archive.put("extension/README.md", readme, .Deflated)?
@@ -110,7 +122,19 @@ priv fn run_vscode(root: str, out: str, refresh: bool) -> u8 needs { std.sys.Fs,
                 return 1
             }
         }
-        if refresh { std.sys.Fs.write_atomic(path, grammar)? }
+        if refresh {
+            std.sys.Fs.write_atomic(path, grammar)?
+            std.sys.Fs.write_atomic("$dir/icon.png", icon.view_of())?
+            for size in [16u32, 32u32] {
+                let favicon = icon_png(size) catch {
+                    e => {
+                        std.sys.Stdio.eprintln("vscode: could not render favicon: $e")
+                        return 1
+                    }
+                }
+                std.sys.Fs.write_atomic("$root/favicon-$size.png", favicon.view_of())?
+            }
+        }
         std.sys.Fs.write_atomic(out, wire.view_of())?
         return 0
     } catch {

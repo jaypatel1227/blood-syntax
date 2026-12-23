@@ -1,8 +1,9 @@
 {
-  "name": "blood",
-  "displayName": "Blood (Community)",
+  "name": "blood-syntax",
+  "displayName": "Blood – Syntax Highlighting",
   "description": "Syntax highlighting and editing rules for the Blood programming language.",
   "version": "0.1.0",
+  "icon": "icon.png",
   "publisher": "jaypatel1227",
   "license": "MIT",
   "homepage": "https://github.com/jaypatel1227/blood-vscode#readme",

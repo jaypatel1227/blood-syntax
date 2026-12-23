@@ -2,7 +2,7 @@ namespace vscode;
 
 @derive(cli.Command)
 priv struct Options {
-    @cli.Command(help: "Regenerate the TextMate grammar before packaging")
+    @cli.Command(help: "Regenerate the grammar and PNG icons before packaging")
     priv refresh: bool,
     @cli.Command(help: "Destination VSIX file", default: "blood.vsix", value_name: "PATH")
     priv out: str,

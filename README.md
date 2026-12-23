@@ -1,4 +1,4 @@
-# Blood for VS Code
+# Blood – Syntax Highlighting
 
 An unofficial syntax extension for the [Blood programming language](https://github.com/anomalyco/blood), maintained by [Jay Patel](https://github.com/jaypatel1227).
 
@@ -14,7 +14,9 @@ You can also run this command from your download directory.
 code --install-extension ./blood.vsix
 ```
 
-In Cursor, substitute `cursor` for `code`. If you have another Blood grammar installed, disable it before reloading the window.
+In Cursor, substitute `cursor` for `code`.
+
+**Switching from Blood (Community)?** The extension ID changed from `jaypatel1227.blood` to `jaypatel1227.blood-syntax`. Disable or uninstall the earlier extension so only one grammar handles `.blood` files.
 
 ## What it highlights
 
@@ -34,7 +36,7 @@ blood test
 blood run
 ```
 
-The result is `blood.vsix`. Edit [src/grammar.blood](src/grammar.blood) to change the highlighting rules, then run `blood run -- --refresh` and `blood test`. Commit the regenerated [TextMate grammar](extension/blood.tmLanguage.json) alongside its source. The normal build rejects a stale grammar.
+The result is `blood.vsix`. Edit [src/grammar.blood](src/grammar.blood) for highlighting or [src/icon.blood](src/icon.blood) for the pixel artwork. Run `blood run -- --refresh` and `blood test`, then commit the regenerated grammar, extension icon and favicons alongside their source.
 
 ## License and attribution
 

@@ -1,0 +1,85 @@
+/// Each character is one pixel. The favicon has its own grid so its prompt
+/// stays legible at 16px. Larger sizes use integer scaling of the 32px mark.
+namespace vscode;
+
+priv const MARK: [str; 32] = [
+    "................................",
+    "...............XX...............",
+    "..............XrrX..............",
+    ".............XhrrrX.............",
+    ".............XhrrrX.............",
+    "............XhrrrrrX............",
+    "...........XhhrrrrrrX...........",
+    "..........XhrpprrrrrrX..........",
+    ".........XhrppprrrrrrrX.........",
+    ".........XhrpprrrrrrrrX.........",
+    "........XhrprrrrrrrrrrrX........",
+    ".......XhrrrrrrrrrrrrrrrX.......",
+    "......XhhrrrrrrrrrrrrrrrrX......",
+    ".....XhhrrrrrrrrrrrrrrrrrdX.....",
+    ".....XhrrwwwrrrrrrrrrrrrrdX.....",
+    "....XhhrrwwwwrrrrrrrrrrrrrdX....",
+    "....XhrrrdwwwwrrrrrrrrrrrrdX....",
+    "...XhhrrrrdwwwwrrrrrrrrrrrddX...",
+    "...XhrrrrrrdwwwwrrrrrrrrrrrdX...",
+    "...XhrrrrrrrwwwwrrrrrrrrrrrdX...",
+    "...XhrrrrrrwwwwdrrrrrrrrrrddX...",
+    "...XhrrrrrwwwwdrwwwwwwwrrrddX...",
+    "....XrrrrwwwwdrrwwwwwwwrrddX....",
+    "....XdrrrwwwdrrrwwwwwwwrdddX....",
+    ".....XdrrdddrrrrddddddddddX.....",
+    ".....XddrrrrrrrrrrrrrdddddX.....",
+    "......XdddrrrrrrrrrddddddX......",
+    ".......XXddddddddddddddXX.......",
+    ".........XXddddddddddXX.........",
+    "...........XXddddddXX...........",
+    ".............XXXXXX.............",
+    "................................",
+]
+
+priv const SMALL_MARK: [str; 16] = [
+    ".......XX.......",
+    "......XrrX......",
+    "......XhrX......",
+    ".....XhrrrX.....",
+    "....XhprrrrX....",
+    "...XhprrrrrrX...",
+    "..XhrrrrrrrrrX..",
+    "..XrwwrrrrrrrX..",
+    ".XhrrwwrrrrrrdX.",
+    ".XrrrrwwrrrrrdX.",
+    ".XrrrwwrrrrrrdX.",
+    "..XrwwrrwwwwdX..",
+    "..XdrrrrrrrddX..",
+    "...XddrrrdddX...",
+    "....XXddddXX....",
+    "......XXXX......",
+]
+
+priv fn ink(c: u8) -> u32 {
+    match c {
+        'X' => 0x420e27,
+        'd' => 0xb20c37,
+        'r' => 0xeb203e,
+        'h' => 0xff5854,
+        'p' => 0xffb294,
+        'w' => 0xfff8e5,
+        _ => 0,
+    }
+}
+
+priv fn icon_png(size: u32) -> Vec<u8> fails { image.Error } {
+    let pixels = Vec.with_capacity<u8>((size * size * 4).to_u64())
+    for y in 0..size.to_u64() {
+        for x in 0..size.to_u64() {
+            let c = if size == 16 { SMALL_MARK[y].byte(x) }
+                else { MARK[y * 32 / size.to_u64()].byte(x * 32 / size.to_u64()) }
+            let rgb = ink(c)
+            pixels.push(((rgb >> 16) & 255).to_u8())
+            pixels.push(((rgb >> 8) & 255).to_u8())
+            pixels.push((rgb & 255).to_u8())
+            pixels.push(if c == '.' { 0 } else { 255 })
+        }
+    }
+    image.png_encode(image.Image { w: size, h: size, pixels })?
+}
